@@ -32,6 +32,7 @@ import { useChatStore } from "@/store/chatStore"
 import { useAuthStore } from "@/store/authStore"
 import { cn, formatChatMarkdown, getApiErrorMessage } from "@/lib/utils"
 import { toast } from "@/hooks/useToast"
+import { reduceChatNavHandoff } from "@/lib/chatNavHandoff"
 import { downloadMemo } from "@/lib/exportMemo"
 import { canCompare, canDocQA, canExport } from "@/lib/features"
 
@@ -195,12 +196,22 @@ export function ChatPage() {
   const historyIdFromNav = navState.historyId || historyFromUrl || undefined
   const navSignature = `${promptFromNav ?? ""}|${historyIdFromNav ?? ""}|${searchParams.get("matter") ?? ""}|${qFromUrl ?? ""}`
 
-  const [syncedNav, setSyncedNav] = useState(navSignature)
+  // Null until the first snapshot is consumed. Initializing to navSignature skips the
+  // mount that still has router state, and the effect below then deletes that state.
+  const [syncedNav, setSyncedNav] = useState<string | null>(null)
   const [historyLoadId, setHistoryLoadId] = useState<string | null>(null)
-  if (navSignature !== syncedNav) {
-    setSyncedNav(navSignature)
-    if (promptFromNav) setInput(promptFromNav)
-    setHistoryLoadId(historyIdFromNav ?? null)
+  const nextNav = reduceChatNavHandoff(
+    { syncedNav, input, historyLoadId },
+    { signature: navSignature, prompt: promptFromNav, historyId: historyIdFromNav },
+  )
+  if (
+    nextNav.syncedNav !== syncedNav ||
+    nextNav.input !== input ||
+    nextNav.historyLoadId !== historyLoadId
+  ) {
+    setSyncedNav(nextNav.syncedNav)
+    setInput(nextNav.input)
+    setHistoryLoadId(nextNav.historyLoadId)
   }
 
   const { isError: historyDeepLinkFailed } = useQuery({
