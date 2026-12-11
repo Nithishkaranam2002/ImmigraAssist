@@ -40,6 +40,8 @@ from app.services.session_context import (
     is_follow_up_query,
     is_forms_follow_up_query,
     is_new_topic_query,
+    prepend_anchor_log,
+    trim_session_logs,
 )
 from app.config import settings
 from app.utils.logger import logger
@@ -65,6 +67,9 @@ class QueryRequest(BaseModel):
     matter_id: Optional[UUID] = None
     session_id: Optional[UUID] = None
     query_mode: str = "standard"
+    # Audit row the user is looking at after opening Recent Research.
+    # It lives on the old session, so the new session id alone cannot see it.
+    context_audit_id: Optional[UUID] = None
 
 
 class DocQueryRequest(BaseModel):
@@ -72,6 +77,7 @@ class DocQueryRequest(BaseModel):
     query: str
     matter_id: Optional[UUID] = None
     session_id: Optional[UUID] = None
+    context_audit_id: Optional[UUID] = None
 
 
 class CourtCase(BaseModel):
@@ -130,6 +136,7 @@ async def _load_session_history(
     session_id: UUID,
     user_id: UUID,
     limit: int = SESSION_HISTORY_TURN_LIMIT,
+    anchor_audit_id: Optional[UUID] = None,
 ) -> SessionHistory:
     result = await db.execute(
         select(AuditLog)
@@ -142,6 +149,15 @@ async def _load_session_history(
         .limit(limit)
     )
     logs = list(reversed(result.scalars().all()))
+    if anchor_audit_id is not None:
+        anchor_result = await db.execute(
+            select(AuditLog).where(
+                AuditLog.id == anchor_audit_id,
+                AuditLog.user_id == user_id,
+            )
+        )
+        anchor = anchor_result.scalars().first()
+        logs = trim_session_logs(prepend_anchor_log(logs, anchor), limit)
     return format_session_context(logs)
 
 
@@ -151,8 +167,14 @@ async def _prepare_query_context(
     clean_query: str,
     session_id: UUID,
     user_id: UUID,
+    anchor_audit_id: Optional[UUID] = None,
 ) -> tuple[SessionHistory, str, object, bool]:
-    session = await _load_session_history(db, session_id, user_id)
+    session = await _load_session_history(
+        db,
+        session_id,
+        user_id,
+        anchor_audit_id=anchor_audit_id,
+    )
     new_topic = is_new_topic_query(clean_query, session)
     retrieval_query = expand_query_for_retrieval(
         clean_query, session, new_topic=new_topic
@@ -272,7 +294,9 @@ async def query(
     pii_result = pii_detector.detect_and_redact(body.query)
     clean_query = pii_result.redacted_text
 
-    if not body.stream:
+    # A resumed history turn changes the answer. Do not reuse a cache entry
+    # keyed only by the follow-up text.
+    if not body.stream and body.context_audit_id is None:
         cached = await get_cached_response(clean_query, query_mode)
         if cached:
             cached["from_cache"] = True
@@ -290,6 +314,7 @@ async def query(
                 session_id=session_id,
                 query_mode=query_mode,
                 start_time=start_time,
+                anchor_audit_id=body.context_audit_id,
             ),
             media_type="text/event-stream",
         )
@@ -303,9 +328,11 @@ async def query(
         query_mode=query_mode,
         start_time=start_time,
         extra_context=None,
+        anchor_audit_id=body.context_audit_id,
     )
 
-    await set_cached_response(clean_query, result, query_mode)
+    if body.context_audit_id is None:
+        await set_cached_response(clean_query, result, query_mode)
     return QueryResponse(**result)
 
 
@@ -337,6 +364,7 @@ async def doc_query(
         query_mode="doc_review",
         start_time=start_time,
         extra_context=extra,
+        anchor_audit_id=body.context_audit_id,
     )
     return QueryResponse(**result)
 
@@ -351,6 +379,7 @@ async def _run_pipeline(
     query_mode: str,
     start_time: float,
     extra_context: Optional[str],
+    anchor_audit_id: Optional[UUID] = None,
 ) -> dict:
     matter_context: str | None = None
     async with session_scope() as db:
@@ -359,6 +388,7 @@ async def _run_pipeline(
             clean_query=clean_query,
             session_id=session_id,
             user_id=current_user.id,
+            anchor_audit_id=anchor_audit_id,
         )
         if matter_id:
             matter_context, matter_visa = await _load_matter_for_chat(
@@ -540,7 +570,13 @@ async def _finalize_response(
 
 
 async def _stream_pipeline(
-    current_user, body, clean_query, session_id, query_mode, start_time
+    current_user,
+    body,
+    clean_query,
+    session_id,
+    query_mode,
+    start_time,
+    anchor_audit_id: Optional[UUID] = None,
 ):
     try:
         matter_context: str | None = None
@@ -550,6 +586,7 @@ async def _stream_pipeline(
                 clean_query=clean_query,
                 session_id=session_id,
                 user_id=current_user.id,
+                anchor_audit_id=anchor_audit_id,
             )
             if body.matter_id:
                 matter_context, matter_visa = await _load_matter_for_chat(

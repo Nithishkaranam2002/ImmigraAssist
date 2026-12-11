@@ -179,6 +179,28 @@ def expand_query_for_retrieval(
     return query
 
 
+def prepend_anchor_log(logs: list, anchor) -> list:
+    """Put a resumed history turn ahead of turns saved in the new session.
+
+    Opening Recent Research shows one prior answer, then mints a new session id.
+    That prior row still belongs to the old session, so a follow-up would otherwise
+    load no history. The anchor is ignored when it is missing or already present.
+    """
+    if anchor is None:
+        return list(logs)
+    anchor_id = getattr(anchor, "id", None)
+    if any(getattr(log, "id", None) == anchor_id for log in logs):
+        return list(logs)
+    return [anchor, *logs]
+
+
+def trim_session_logs(logs: list, limit: int = SESSION_HISTORY_TURN_LIMIT) -> list:
+    """Keep the newest turns, including a prepended anchor while it still fits."""
+    if limit <= 0:
+        return []
+    return list(logs)[-limit:]
+
+
 def format_session_context(logs: list) -> SessionHistory:
     """Build conversation text and metadata from prior audit logs (oldest first)."""
     parts: list[str] = []

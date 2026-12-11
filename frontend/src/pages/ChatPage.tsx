@@ -88,6 +88,7 @@ export function ChatPage() {
     setCompareMode,
     clearMessages,
     loadFromHistory,
+    contextAuditId,
   } = useChatStore()
   const { user } = useAuthStore()
 
@@ -143,6 +144,7 @@ export function ChatPage() {
       matter_id: matterId || undefined,
       session_id: sessionId,
       query_mode: compareMode ? ("compare" as const) : ("standard" as const),
+      context_audit_id: contextAuditId || undefined,
     }
 
     try {
@@ -152,6 +154,7 @@ export function ChatPage() {
           query,
           matter_id: matterId || undefined,
           session_id: sessionId,
+          context_audit_id: contextAuditId || undefined,
         })
         applyResponse(response)
       } else {
