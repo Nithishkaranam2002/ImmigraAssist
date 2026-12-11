@@ -30,6 +30,7 @@ interface ChatStore {
   sessionId: string
   matterId: string | null
   compareMode: boolean
+  contextAuditId: string | null
   addUserMessage: (content: string) => void
   addAssistantMessage: (data: Partial<Message>) => void
   updateLastAssistant: (data: Partial<Message>) => void
@@ -51,6 +52,7 @@ export const useChatStore = create<ChatStore>((set) => ({
   sessionId: newSessionId(),
   matterId: null,
   compareMode: false,
+  contextAuditId: null,
 
   addUserMessage: (content) =>
     set((state) => ({
@@ -117,11 +119,18 @@ export const useChatStore = create<ChatStore>((set) => ({
   setCompareMode: (on) => set({ compareMode: on }),
 
   clearMessages: () =>
-    set({ messages: [], sessionId: newSessionId(), isLoading: false, matterId: null }),
+    set({
+      messages: [],
+      sessionId: newSessionId(),
+      isLoading: false,
+      matterId: null,
+      contextAuditId: null,
+    }),
 
   loadFromHistory: (query, data) =>
     set({
       sessionId: newSessionId(),
+      contextAuditId: data.audit_log_id ?? null,
       messages: [
         { id: generateId(), role: "user", content: query, timestamp: new Date() },
         {

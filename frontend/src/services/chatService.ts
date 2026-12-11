@@ -7,6 +7,7 @@ export interface QueryRequest {
   matter_id?: string
   session_id?: string
   query_mode?: "standard" | "compare"
+  context_audit_id?: string
 }
 
 export interface CourtCase {
@@ -140,6 +141,7 @@ export const chatService = {
     query: string
     matter_id?: string
     session_id?: string
+    context_audit_id?: string
   }): Promise<QueryResponse> {
     const response = await api.post<QueryResponse>("/chat/doc-query", data)
     return response.data
