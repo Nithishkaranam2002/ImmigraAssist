@@ -7,6 +7,8 @@ VOLUME_PART_VISA: dict[tuple[int, str], str] = {
     (2, "h"): "h1b",       # Specialty Occupation Workers (H-1B, E-3)
     (2, "f"): "l1",        # Intracompany Transferees (L-1)
     (2, "g"): "o1",        # Extraordinary ability (O-1)
+    (2, "l"): "l1",        # Intracompany Transferees (L-1)
+    (2, "m"): "o1",        # Nonimmigrants of Extraordinary Ability (O-1)
     (4, "a"): "asylum",
     (4, "b"): "asylum",
     (4, "c"): "asylum",
@@ -17,16 +19,14 @@ VOLUME_PART_VISA: dict[tuple[int, str], str] = {
     (6, "b"): "green_card",
     (6, "d"): "eb1",
     (6, "e"): "eb2",
-    (6, "f"): "l1",
-    (6, "g"): "o1",
-    (6, "h"): "f1",
+    # Vol 6 Part F is EB-1/EB-2/EB-3 classifications, not L-1.
+    # Vol 6 Part G is EB-5 investors, not O-1.
+    # Vol 6 Part H is special immigrants, not F-1.
+    # Vol 12 is citizenship and naturalization, not F-1 student status.
     (7, "a"): "green_card",
     (7, "b"): "green_card",
     (10, "a"): "h4_ead",
     (10, "b"): "h4_ead",
-    (12, "a"): "f1",
-    (12, "b"): "f1",
-    (12, "d"): "f1",
 }
 
 CHAPTER_URL_PATTERN = re.compile(
