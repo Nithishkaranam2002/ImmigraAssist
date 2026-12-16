@@ -121,22 +121,21 @@ class CaseChunker:
     Falls back to paragraph chunking if no blocks found.
     """
 
+    # Line-start headings only. A bare lookahead also matches inside ordinary
+    # words ("withholding", "in order", "the Board held") and the short-fragment
+    # filter then drops the holding and the disposition.
     BLOCK_PATTERNS = {
         "facts": re.compile(
-            r"(?=FACTS|BACKGROUND|STATEMENT OF FACTS)",
-            re.IGNORECASE
+            r"(?im)^[ \t]*(?:FACTS|BACKGROUND|STATEMENT OF FACTS)\b"
         ),
         "opinion": re.compile(
-            r"(?=OPINION|ANALYSIS|DISCUSSION)",
-            re.IGNORECASE
+            r"(?im)^[ \t]*(?:OPINION|ANALYSIS|DISCUSSION)\b"
         ),
         "ruling": re.compile(
-            r"(?=RULING|DECISION|HELD|HOLDING|ORDER)",
-            re.IGNORECASE
+            r"(?im)^[ \t]*(?:RULING|DECISION|HELD|HOLDING|ORDER)\b"
         ),
         "statutes": re.compile(
-            r"(?=CITED|REFERENCES|STATUTES CITED|AUTHORITIES)",
-            re.IGNORECASE
+            r"(?im)^[ \t]*(?:CITED|REFERENCES|STATUTES CITED|AUTHORITIES)\b"
         ),
     }
 
@@ -148,13 +147,12 @@ class CaseChunker:
         chunk_index = 0
         text = doc.raw_text
 
-        # find all block start positions
+        # find heading lines only; text before the first heading is kept
         block_positions = []
         for block_type, pattern in self.BLOCK_PATTERNS.items():
             for match in pattern.finditer(text):
                 block_positions.append((match.start(), block_type))
 
-        # sort by position
         block_positions.sort(key=lambda x: x[0])
 
         if not block_positions:
@@ -162,15 +160,41 @@ class CaseChunker:
             logger.warning("No case blocks found, falling back to paragraph chunking")
             return self._paragraph_fallback(text)
 
-        # extract each block as a chunk
-        for i, (start_pos, block_type) in enumerate(block_positions):
-            end_pos = block_positions[i + 1][0] if i + 1 < len(block_positions) else len(text)
-            block_text = text[start_pos:end_pos].strip()
-
-            if len(block_text) < 50:
+        spans: list[tuple[int, str]] = []
+        seen_starts: set[int] = set()
+        for start_pos, block_type in block_positions:
+            if start_pos in seen_starts:
                 continue
+            seen_starts.add(start_pos)
+            spans.append((start_pos, block_type))
+        if spans[0][0] > 0:
+            spans.insert(0, (0, "preamble"))
 
-            sub_chunks = self._split_if_too_long(block_text)
+        # Attach a short heading line (often just "ORDER: The appeal is dismissed.")
+        # to the neighboring block instead of discarding it.
+        pieces: list[tuple[str, str]] = []
+        pending = ""
+        for i, (start_pos, block_type) in enumerate(spans):
+            end_pos = spans[i + 1][0] if i + 1 < len(spans) else len(text)
+            piece = text[start_pos:end_pos].strip()
+            if not piece:
+                continue
+            if len(piece) < 50:
+                pending = f"{pending}\n\n{piece}".strip() if pending else piece
+                continue
+            if pending:
+                piece = f"{pending}\n\n{piece}"
+                pending = ""
+            pieces.append((piece, block_type))
+        if pending:
+            if pieces:
+                prev_text, prev_type = pieces[-1]
+                pieces[-1] = (f"{prev_text}\n\n{pending}", prev_type)
+            else:
+                pieces.append((pending, "preamble"))
+
+        for piece, block_type in pieces:
+            sub_chunks = self._split_if_too_long(piece)
             for sub in sub_chunks:
                 chunks.append(Chunk(
                     text=sub,
