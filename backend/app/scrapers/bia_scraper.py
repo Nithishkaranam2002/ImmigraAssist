@@ -113,16 +113,7 @@ class BIAScraper:
         for query in queries:
             for page_num in range(1, self.MAX_PAGES_PER_QUERY + 1):
                 try:
-                    params = {
-                        "q": query,
-                        "type": "o",
-                        "order_by": "score desc",
-                        "stat_Precedential": "on",
-                        "page_size": self.MAX_PER_PAGE,
-                        "page": page_num,
-                    }
-                    if court == "bia":
-                        params["court"] = "bia"
+                    params = self._search_params(query, court, page_num)
 
                     response = await self.client.get(
                         f"{COURTLISTENER_BASE}/search/",
@@ -144,6 +135,13 @@ class BIAScraper:
                         case_id = str(result.get("cluster_id") or result.get("id", ""))
                         if not case_id or case_id in seen_ids:
                             continue
+                        if not self._result_matches_court(result, court):
+                            logger.info(
+                                f"Skipping {court.upper()} scrape hit from "
+                                f"court_id={result.get('court_id')!r} "
+                                f"court={result.get('court')!r}"
+                            )
+                            continue
                         seen_ids.add(case_id)
 
                         page = await self._parse_result(result, source_type)
@@ -162,6 +160,41 @@ class BIAScraper:
             await asyncio.sleep(1)
 
         return pages
+
+    def _search_params(self, query: str, court: str, page_num: int) -> dict:
+        """Build CourtListener search params scoped to the requested court."""
+        return {
+            "q": query,
+            "type": "o",
+            "order_by": "score desc",
+            "stat_Precedential": "on",
+            "page_size": self.MAX_PER_PAGE,
+            "page": page_num,
+            "court": court,
+        }
+
+    def _result_matches_court(self, result: dict, court: str) -> bool:
+        """
+        Keep only hits from the court we meant to scrape.
+
+        CourtListener has no AAO jurisdiction. An AAO query without a court
+        filter returns unrelated opinions, including credit-card "Visa" cases.
+        """
+        court_id = result.get("court_id") or ""
+        if isinstance(court_id, dict):
+            court_id = court_id.get("id", "")
+        court_id = str(court_id).strip().lower()
+
+        court_name = result.get("court") or ""
+        if isinstance(court_name, dict):
+            court_name = court_name.get("name") or court_name.get("id") or ""
+        court_name = str(court_name).strip().lower()
+
+        if court == "bia":
+            return court_id == "bia" or "board of immigration appeals" in court_name
+        if court == "aao":
+            return court_id == "aao" or "administrative appeals" in court_name
+        return court_id == court or court in court_name
 
     async def _fetch_opinion_text(self, result: dict) -> str:
         """Fetch full opinion plain text from CourtListener when available."""
